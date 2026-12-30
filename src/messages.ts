@@ -1,25 +1,36 @@
 import * as github from '@actions/github'
 import { Bits, Blocks, Md, Message, SlackMessageDto } from 'slack-block-builder'
 import { dedent } from 'ts-dedent'
-import { commitSections } from './commit-sections'
+import { match } from 'ts-pattern'
 import { z } from 'zod'
+import { commitSections } from './commit-sections'
 import { COLORS, NONEXSISTANT_SHA } from './constants'
 import { InputSchema } from './inputs'
 import { getOctoClient } from './clients'
-
-const deploymentStatus = {
-  start: { text: '배포 진행중 :githubloading:', color: COLORS.PENDING },
-  finish: { text: '배포 완료 :approved_github:', color: COLORS.SUCCESS },
-  failure: { text: '배포 실패 :github-closed:', color: COLORS.FAILURE },
-  cancelled: { text: '배포 취소 :github-closed:', color: COLORS.CANCEL }
-}
 
 export async function createThreadMainMessageSurface(
   inputs: z.infer<typeof InputSchema>
 ): Promise<SlackMessageDto> {
   const commitMessages = await getAssociatedCommitMessages(inputs.before_ref)
 
-  const status = deploymentStatus[inputs.phase]
+  const status = match(inputs.phase)
+    .with('start', () => ({
+      text: '배포 진행중 :githubloading:',
+      color: COLORS.PENDING
+    }))
+    .with('finish', () => ({
+      text: '배포 완료 :approved_github:',
+      color: COLORS.SUCCESS
+    }))
+    .with('failure', () => ({
+      text: '배포 실패 :github-closed:',
+      color: COLORS.FAILURE
+    }))
+    .with('cancelled', () => ({
+      text: '배포 취소 :github-closed:',
+      color: COLORS.CANCEL
+    }))
+    .exhaustive()
   const sections = commitSections(inputs.group_id, commitMessages)
 
   return Message({
