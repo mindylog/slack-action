@@ -1,8 +1,9 @@
 import * as github from '@actions/github'
 import { Bits, Blocks, Md, Message, SlackMessageDto } from 'slack-block-builder'
 import { dedent } from 'ts-dedent'
-import { P, match } from 'ts-pattern'
+import { match } from 'ts-pattern'
 import { z } from 'zod'
+import { commitSections } from './commit-sections'
 import { COLORS, NONEXSISTANT_SHA } from './constants'
 import { InputSchema } from './inputs'
 import { getOctoClient } from './clients'
@@ -12,57 +13,45 @@ export async function createThreadMainMessageSurface(
 ): Promise<SlackMessageDto> {
   const commitMessages = await getAssociatedCommitMessages(inputs.before_ref)
 
-  const message = Message({
+  const status = match(inputs.phase)
+    .with('start', () => ({
+      text: '배포 진행중 :githubloading:',
+      color: COLORS.PENDING
+    }))
+    .with('finish', () => ({
+      text: '배포 완료 :approved_github:',
+      color: COLORS.SUCCESS
+    }))
+    .with('failure', () => ({
+      text: '배포 실패 :github-closed:',
+      color: COLORS.FAILURE
+    }))
+    .with('cancelled', () => ({
+      text: '배포 취소 :github-closed:',
+      color: COLORS.CANCEL
+    }))
+    .exhaustive()
+  const sections = commitSections(inputs.group_id, commitMessages)
+
+  return Message({
     channel: inputs.channel_id,
-    text: match(inputs.phase)
-      .with('start', () => '배포 진행중 :githubloading:')
-      .with('finish', () => '배포 완료 :approved_github:')
-      .with('failure', () => '배포 실패 :github-closed:')
-      .with('cancelled', () => '배포 취소 :github-closed:')
-      .otherwise(() => ''),
-    ts: match(inputs)
-      .with(
-        { phase: P.union('finish', 'failure', 'cancelled') },
-        ({ thread_ts }) => thread_ts
-      )
-      .otherwise(() => undefined)
+    text: status.text,
+    ts: inputs.phase === 'start' ? undefined : inputs.thread_ts
   })
-    .blocks(
-      Blocks.Divider(),
-      Blocks.Section({
-        text: dedent`
-          ${Md.group(inputs.group_id)}
-          ${Md.listBullet(commitMessages)}
-          `
-      })
-    )
+    .blocks(Blocks.Divider(), ...sections.map(text => Blocks.Section({ text })))
     .attachments(
-      Bits.Attachment({
-        color: match(inputs.phase)
-          .with('start', () => COLORS.PENDING)
-          .with('finish', () => COLORS.SUCCESS)
-          .with('failure', () => COLORS.FAILURE)
-          .with('cancelled', () => COLORS.CANCEL)
-          .otherwise(() => COLORS.CANCEL)
-      }).blocks(
+      Bits.Attachment({ color: status.color }).blocks(
         Blocks.Section({
           text: dedent`
           서비스 : ${inputs.service_name}
           배포 환경 : ${inputs.environment}
           Run ID : ${createGithubRunLink()}
-          진행 상태 : ${match(inputs.phase)
-            .with('start', () => '배포 진행중 :githubloading:')
-            .with('finish', () => '배포 완료 :approved_github:')
-            .with('failure', () => '배포 실패 :github-closed:')
-            .with('cancelled', () => '배포 취소 :github-closed:')
-            .otherwise(() => '')}
+          진행 상태 : ${status.text}
           `
         })
       )
     )
     .buildToObject()
-
-  return message
 }
 
 function createGithubRunLink() {
@@ -71,7 +60,6 @@ function createGithubRunLink() {
     String(github.context.runId)
   )
 }
-
 
 async function getAssociatedCommitMessages(
   beforeRef: string
@@ -119,5 +107,3 @@ async function commitShaOrReleaseTag(beforeRef: string): Promise<string> {
 function isExistingSha(sha: string) {
   return sha !== NONEXSISTANT_SHA
 }
-
-

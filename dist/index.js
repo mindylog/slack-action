@@ -48135,6 +48135,45 @@ function getSlackClient() {
 
 /***/ }),
 
+/***/ 7733:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.commitSections = commitSections;
+const slack_block_builder_1 = __nccwpck_require__(8193);
+const SECTION_LIMIT = 3000;
+// Reserve one of Slack's 50 blocks for the divider and one for an overflow notice.
+const MAX_COMMIT_SECTIONS = 48;
+function commitSections(groupId, messages) {
+    const sections = [];
+    let current = slack_block_builder_1.Md.group(groupId);
+    for (const [index, message] of messages.entries()) {
+        const bullet = slack_block_builder_1.Md.listBullet([message]);
+        if (current.length + 1 + bullet.length <= SECTION_LIMIT) {
+            current += `\n${bullet}`;
+            continue;
+        }
+        sections.push(current);
+        if (sections.length === MAX_COMMIT_SECTIONS) {
+            return [...sections, `외 커밋 메시지 ${messages.length - index}개 생략`];
+        }
+        current = truncateBullet(bullet);
+    }
+    return [...sections, current];
+}
+function truncateBullet(bullet) {
+    if (bullet.length <= SECTION_LIMIT)
+        return bullet;
+    // Leave room for the ellipsis and drop any incomplete surrogate pair.
+    const prefix = bullet.slice(0, SECTION_LIMIT - 1);
+    return prefix.replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
+
+
+/***/ }),
+
 /***/ 9316:
 /***/ ((__unused_webpack_module, exports) => {
 
@@ -48373,50 +48412,45 @@ const github = __importStar(__nccwpck_require__(2819));
 const slack_block_builder_1 = __nccwpck_require__(8193);
 const ts_dedent_1 = __nccwpck_require__(315);
 const ts_pattern_1 = __nccwpck_require__(5118);
+const commit_sections_1 = __nccwpck_require__(7733);
 const constants_1 = __nccwpck_require__(9316);
 const clients_1 = __nccwpck_require__(3485);
 async function createThreadMainMessageSurface(inputs) {
     const commitMessages = await getAssociatedCommitMessages(inputs.before_ref);
-    const message = (0, slack_block_builder_1.Message)({
-        channel: inputs.channel_id,
-        text: (0, ts_pattern_1.match)(inputs.phase)
-            .with('start', () => '배포 진행중 :githubloading:')
-            .with('finish', () => '배포 완료 :approved_github:')
-            .with('failure', () => '배포 실패 :github-closed:')
-            .with('cancelled', () => '배포 취소 :github-closed:')
-            .otherwise(() => ''),
-        ts: (0, ts_pattern_1.match)(inputs)
-            .with({ phase: ts_pattern_1.P.union('finish', 'failure', 'cancelled') }, ({ thread_ts }) => thread_ts)
-            .otherwise(() => undefined)
-    })
-        .blocks(slack_block_builder_1.Blocks.Divider(), slack_block_builder_1.Blocks.Section({
-        text: (0, ts_dedent_1.dedent) `
-          ${slack_block_builder_1.Md.group(inputs.group_id)}
-          ${slack_block_builder_1.Md.listBullet(commitMessages)}
-          `
+    const status = (0, ts_pattern_1.match)(inputs.phase)
+        .with('start', () => ({
+        text: '배포 진행중 :githubloading:',
+        color: constants_1.COLORS.PENDING
     }))
-        .attachments(slack_block_builder_1.Bits.Attachment({
-        color: (0, ts_pattern_1.match)(inputs.phase)
-            .with('start', () => constants_1.COLORS.PENDING)
-            .with('finish', () => constants_1.COLORS.SUCCESS)
-            .with('failure', () => constants_1.COLORS.FAILURE)
-            .with('cancelled', () => constants_1.COLORS.CANCEL)
-            .otherwise(() => constants_1.COLORS.CANCEL)
-    }).blocks(slack_block_builder_1.Blocks.Section({
+        .with('finish', () => ({
+        text: '배포 완료 :approved_github:',
+        color: constants_1.COLORS.SUCCESS
+    }))
+        .with('failure', () => ({
+        text: '배포 실패 :github-closed:',
+        color: constants_1.COLORS.FAILURE
+    }))
+        .with('cancelled', () => ({
+        text: '배포 취소 :github-closed:',
+        color: constants_1.COLORS.CANCEL
+    }))
+        .exhaustive();
+    const sections = (0, commit_sections_1.commitSections)(inputs.group_id, commitMessages);
+    return (0, slack_block_builder_1.Message)({
+        channel: inputs.channel_id,
+        text: status.text,
+        ts: inputs.phase === 'start' ? undefined : inputs.thread_ts
+    })
+        .blocks(slack_block_builder_1.Blocks.Divider(), ...sections.map(text => slack_block_builder_1.Blocks.Section({ text })))
+        .attachments(slack_block_builder_1.Bits.Attachment({ color: status.color }).blocks(slack_block_builder_1.Blocks.Section({
         text: (0, ts_dedent_1.dedent) `
           서비스 : ${inputs.service_name}
           배포 환경 : ${inputs.environment}
           Run ID : ${createGithubRunLink()}
-          진행 상태 : ${(0, ts_pattern_1.match)(inputs.phase)
-            .with('start', () => '배포 진행중 :githubloading:')
-            .with('finish', () => '배포 완료 :approved_github:')
-            .with('failure', () => '배포 실패 :github-closed:')
-            .with('cancelled', () => '배포 취소 :github-closed:')
-            .otherwise(() => '')}
+          진행 상태 : ${status.text}
           `
     })))
         .buildToObject();
-    return message;
 }
 function createGithubRunLink() {
     return slack_block_builder_1.Md.link(`https://github.com/${github.context.repo.owner}/${github.context.repo.repo}/actions/runs/${github.context.runId}`, String(github.context.runId));

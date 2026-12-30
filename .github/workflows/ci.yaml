@@ -14,6 +14,9 @@ jobs:
     name: GitHub Actions Test
     runs-on: ubuntu-latest
 
+    env:
+      BEFORE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+
     steps:
       - name: Checkout
         id: checkout
@@ -27,7 +30,7 @@ jobs:
           phase: 'start'
           service_name: slack-action
           environment: dev
-          before_ref: ${{ github.event.before }}
+          before_ref: ${{ env.BEFORE_REF }}
         env:
           SLACKBOT_TOKEN: ${{ secrets.SLACKBOT_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,7 +51,7 @@ jobs:
           phase: 'finish'
           service_name: slack-action
           environment: dev
-          before_ref: ${{ github.event.before }}
+          before_ref: ${{ env.BEFORE_REF }}
           thread_ts: ${{ steps.test-start-action.outputs.thread_ts }}
         env:
           SLACKBOT_TOKEN: ${{ secrets.SLACKBOT_TOKEN }}
