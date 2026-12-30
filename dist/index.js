@@ -48389,12 +48389,7 @@ async function createThreadMainMessageSurface(inputs) {
             .with({ phase: ts_pattern_1.P.union('finish', 'failure', 'cancelled') }, ({ thread_ts }) => thread_ts)
             .otherwise(() => undefined)
     })
-        .blocks(slack_block_builder_1.Blocks.Divider(), slack_block_builder_1.Blocks.Section({
-        text: (0, ts_dedent_1.dedent) `
-          ${slack_block_builder_1.Md.group(inputs.group_id)}
-          ${slack_block_builder_1.Md.listBullet(commitMessages)}
-          `
-    }))
+        .blocks(slack_block_builder_1.Blocks.Divider(), ...commitSections(inputs.group_id, commitMessages).map(text => slack_block_builder_1.Blocks.Section({ text })))
         .attachments(slack_block_builder_1.Bits.Attachment({
         color: (0, ts_pattern_1.match)(inputs.phase)
             .with('start', () => constants_1.COLORS.PENDING)
@@ -48417,6 +48412,30 @@ async function createThreadMainMessageSurface(inputs) {
     })))
         .buildToObject();
     return message;
+}
+const SECTION_LIMIT = 3000;
+// Reserve one of Slack's 50 blocks for the divider and one for an overflow notice.
+const MAX_COMMIT_SECTIONS = 48;
+function commitSections(groupId, messages) {
+    const sections = [];
+    let current = slack_block_builder_1.Md.group(groupId);
+    for (const [index, message] of messages.entries()) {
+        const bullet = slack_block_builder_1.Md.listBullet([message]);
+        if (current.length + 1 + bullet.length <= SECTION_LIMIT) {
+            current += `\n${bullet}`;
+            continue;
+        }
+        sections.push(current);
+        if (sections.length === MAX_COMMIT_SECTIONS) {
+            return [...sections, `외 커밋 메시지 ${messages.length - index}개 생략`];
+        }
+        current = bullet;
+        if (bullet.length > SECTION_LIMIT) {
+            // Avoid leaving a partial emoji before the ellipsis.
+            current = bullet.slice(0, SECTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+        }
+    }
+    return [...sections, current];
 }
 function createGithubRunLink() {
     return slack_block_builder_1.Md.link(`https://github.com/${github.context.repo.owner}/${github.context.repo.repo}/actions/runs/${github.context.runId}`, String(github.context.runId));

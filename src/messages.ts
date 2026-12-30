@@ -29,12 +29,9 @@ export async function createThreadMainMessageSurface(
   })
     .blocks(
       Blocks.Divider(),
-      Blocks.Section({
-        text: dedent`
-          ${Md.group(inputs.group_id)}
-          ${Md.listBullet(commitMessages)}
-          `
-      })
+      ...commitSections(inputs.group_id, commitMessages).map(text =>
+        Blocks.Section({ text })
+      )
     )
     .attachments(
       Bits.Attachment({
@@ -63,6 +60,35 @@ export async function createThreadMainMessageSurface(
     .buildToObject()
 
   return message
+}
+
+const SECTION_LIMIT = 3000
+// Reserve one of Slack's 50 blocks for the divider and one for an overflow notice.
+const MAX_COMMIT_SECTIONS = 48
+
+function commitSections(groupId: string, messages: string[]): string[] {
+  const sections: string[] = []
+  let current = Md.group(groupId)
+
+  for (const [index, message] of messages.entries()) {
+    const bullet = Md.listBullet([message])
+    if (current.length + 1 + bullet.length <= SECTION_LIMIT) {
+      current += `\n${bullet}`
+      continue
+    }
+
+    sections.push(current)
+    if (sections.length === MAX_COMMIT_SECTIONS) {
+      return [...sections, `외 커밋 메시지 ${messages.length - index}개 생략`]
+    }
+
+    current = bullet
+    if (bullet.length > SECTION_LIMIT) {
+      // Avoid leaving a partial emoji before the ellipsis.
+      current = bullet.slice(0, SECTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
+    }
+  }
+  return [...sections, current]
 }
 
 function createGithubRunLink() {
