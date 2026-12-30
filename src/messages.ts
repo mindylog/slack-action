@@ -1,94 +1,46 @@
 import * as github from '@actions/github'
 import { Bits, Blocks, Md, Message, SlackMessageDto } from 'slack-block-builder'
 import { dedent } from 'ts-dedent'
-import { P, match } from 'ts-pattern'
+import { commitSections } from './commit-sections'
 import { z } from 'zod'
 import { COLORS, NONEXSISTANT_SHA } from './constants'
 import { InputSchema } from './inputs'
 import { getOctoClient } from './clients'
+
+const deploymentStatus = {
+  start: { text: '배포 진행중 :githubloading:', color: COLORS.PENDING },
+  finish: { text: '배포 완료 :approved_github:', color: COLORS.SUCCESS },
+  failure: { text: '배포 실패 :github-closed:', color: COLORS.FAILURE },
+  cancelled: { text: '배포 취소 :github-closed:', color: COLORS.CANCEL }
+}
 
 export async function createThreadMainMessageSurface(
   inputs: z.infer<typeof InputSchema>
 ): Promise<SlackMessageDto> {
   const commitMessages = await getAssociatedCommitMessages(inputs.before_ref)
 
-  const message = Message({
+  const status = deploymentStatus[inputs.phase]
+  const sections = commitSections(inputs.group_id, commitMessages)
+
+  return Message({
     channel: inputs.channel_id,
-    text: match(inputs.phase)
-      .with('start', () => '배포 진행중 :githubloading:')
-      .with('finish', () => '배포 완료 :approved_github:')
-      .with('failure', () => '배포 실패 :github-closed:')
-      .with('cancelled', () => '배포 취소 :github-closed:')
-      .otherwise(() => ''),
-    ts: match(inputs)
-      .with(
-        { phase: P.union('finish', 'failure', 'cancelled') },
-        ({ thread_ts }) => thread_ts
-      )
-      .otherwise(() => undefined)
+    text: status.text,
+    ts: inputs.phase === 'start' ? undefined : inputs.thread_ts
   })
-    .blocks(
-      Blocks.Divider(),
-      ...commitSections(inputs.group_id, commitMessages).map(text =>
-        Blocks.Section({ text })
-      )
-    )
+    .blocks(Blocks.Divider(), ...sections.map(text => Blocks.Section({ text })))
     .attachments(
-      Bits.Attachment({
-        color: match(inputs.phase)
-          .with('start', () => COLORS.PENDING)
-          .with('finish', () => COLORS.SUCCESS)
-          .with('failure', () => COLORS.FAILURE)
-          .with('cancelled', () => COLORS.CANCEL)
-          .otherwise(() => COLORS.CANCEL)
-      }).blocks(
+      Bits.Attachment({ color: status.color }).blocks(
         Blocks.Section({
           text: dedent`
           서비스 : ${inputs.service_name}
           배포 환경 : ${inputs.environment}
           Run ID : ${createGithubRunLink()}
-          진행 상태 : ${match(inputs.phase)
-            .with('start', () => '배포 진행중 :githubloading:')
-            .with('finish', () => '배포 완료 :approved_github:')
-            .with('failure', () => '배포 실패 :github-closed:')
-            .with('cancelled', () => '배포 취소 :github-closed:')
-            .otherwise(() => '')}
+          진행 상태 : ${status.text}
           `
         })
       )
     )
     .buildToObject()
-
-  return message
-}
-
-const SECTION_LIMIT = 3000
-// Reserve one of Slack's 50 blocks for the divider and one for an overflow notice.
-const MAX_COMMIT_SECTIONS = 48
-
-function commitSections(groupId: string, messages: string[]): string[] {
-  const sections: string[] = []
-  let current = Md.group(groupId)
-
-  for (const [index, message] of messages.entries()) {
-    const bullet = Md.listBullet([message])
-    if (current.length + 1 + bullet.length <= SECTION_LIMIT) {
-      current += `\n${bullet}`
-      continue
-    }
-
-    sections.push(current)
-    if (sections.length === MAX_COMMIT_SECTIONS) {
-      return [...sections, `외 커밋 메시지 ${messages.length - index}개 생략`]
-    }
-
-    current = bullet
-    if (bullet.length > SECTION_LIMIT) {
-      // Avoid leaving a partial emoji before the ellipsis.
-      current = bullet.slice(0, SECTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
-    }
-  }
-  return [...sections, current]
 }
 
 function createGithubRunLink() {
@@ -97,7 +49,6 @@ function createGithubRunLink() {
     String(github.context.runId)
   )
 }
-
 
 async function getAssociatedCommitMessages(
   beforeRef: string
@@ -145,5 +96,3 @@ async function commitShaOrReleaseTag(beforeRef: string): Promise<string> {
 function isExistingSha(sha: string) {
   return sha !== NONEXSISTANT_SHA
 }
-
-

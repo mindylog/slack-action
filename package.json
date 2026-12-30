@@ -4,7 +4,7 @@
   "description": "마인디 slack 배포 알리미",
   "main": "index.js",
   "scripts": {
-    "test": "tsc --outDir .test-build && node --test __tests__/*.test.cjs",
+    "test": "tsc --outDir __tests__/runner && node --test __tests__/*.test.cjs",
     "package": "ncc build src/index.ts --license licenses.txt",
     "package:watch": "pnpm run package -- --watch"
   },

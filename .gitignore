@@ -104,4 +104,3 @@ __tests__/runner/*
 *.code-workspace
 
 # dist
-.test-build/
